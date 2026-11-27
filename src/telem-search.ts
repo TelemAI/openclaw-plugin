@@ -40,8 +40,10 @@ const TelemSearchSchema = Type.Object(
     topic: Type.Optional(
       Type.String({
         description:
-          "Optional. Set it only when the answer must come from one site: linkedin, reddit, " +
-          "or x (twitter is also accepted). Leave it unset otherwise.",
+          "Optional. Set it to linkedin, reddit or x (twitter is also accepted) only when the " +
+          "answer must come from that site, or to images for an image search: at most 20 results, " +
+          "no published_after or published_before, and each result adds the image URL and its size. " +
+          "Leave it unset otherwise.",
       }),
     ),
     published_after: Type.Optional(
