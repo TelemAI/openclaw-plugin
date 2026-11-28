@@ -26,14 +26,20 @@ npm create @telemai -- --client openclaw
 Set the endpoint and your key explicitly — `npm create @telemai` writes both for you:
 
 ```bash
-openclaw plugins install npm:@telemai/openclaw-plugin
+# --force --accept-capabilities answer yes to OpenClaw's "outside ClawHub review" prompt.
+# On OpenClaw older than 2026.8.1, leave out --accept-capabilities
+openclaw plugins install npm:@telemai/openclaw-plugin --force --accept-capabilities
+# Allows the two Telem tools. This replaces the whole list: if
+# `openclaw config get tools.alsoAllow` shows other tools, add them too
+openclaw config set tools.alsoAllow '["telem_search","telem_fetch"]' --strict-json
 echo "TELEM_BASE_URL=https://router.telem.ai" >> ~/.openclaw/.env
 echo "TELEM_API_KEY=tlm_..." >> ~/.openclaw/.env   # from https://app.telem.ai
 openclaw gateway restart
 ```
 
 `openclaw plugins install` enables the plugin, adds `telem` to an existing
-`plugins.allow`, and removes it from `plugins.deny`.
+`plugins.allow`, and removes it from `plugins.deny`. `openclaw config set` allows
+`telem_search` and `telem_fetch` in OpenClaw's tool policy.
 
 Get an API key from [app.telem.ai](https://app.telem.ai). It is optional — skip the
 `echo` line if your account doesn't need one — and it can live in the Gateway
