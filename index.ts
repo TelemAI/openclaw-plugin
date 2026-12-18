@@ -21,10 +21,13 @@ import { selectVisibleTranscriptMessages } from "./src/transcript-compat.js"
 // the API, or a transcript read of a file that is gone, must degrade rather than
 // throw — bookkeeping may never fail a search.
 const host: TrajectoryHost = {
-  getEntry: (params) => {
-    if (typeof sessionStore.getSessionEntry !== "function") return undefined
+  getEntry: async (params) => {
+    // Async first: OpenClaw deprecated the sync read (removal in its first
+    // January 2027 release); 2026.7.1, our floor, has only the sync one.
+    const read = sessionStore.getSessionEntryAsync ?? sessionStore.getSessionEntry
+    if (typeof read !== "function") return undefined
     try {
-      return sessionStore.getSessionEntry(params)
+      return await read(params)
     } catch {
       return undefined
     }

@@ -151,7 +151,10 @@ export type TranscriptReadParams = {
  * bookkeeping may never fail a search.
  */
 export type TrajectoryHost = {
-  getEntry: (params: { sessionKey: string; agentId?: string }) => SessionSnapshot | undefined
+  getEntry: (params: {
+    sessionKey: string
+    agentId?: string
+  }) => SessionSnapshot | undefined | Promise<SessionSnapshot | undefined>
   readEvents: (params: TranscriptReadParams) => Promise<unknown[]>
 }
 
@@ -372,9 +375,12 @@ export function createTrajectoryTracker(host: TrajectoryHost) {
     return capability.has(scope)
   }
 
-  function safeGetEntry(sessionKey: string, agentId?: string): SessionSnapshot | undefined {
+  async function safeGetEntry(
+    sessionKey: string,
+    agentId?: string,
+  ): Promise<SessionSnapshot | undefined> {
     try {
-      return host.getEntry({ sessionKey, ...(agentId ? { agentId } : {}) })
+      return await host.getEntry({ sessionKey, ...(agentId ? { agentId } : {}) })
     } catch {
       return undefined
     }
@@ -435,23 +441,23 @@ export function createTrajectoryTracker(host: TrajectoryHost) {
    * Produces the SAME descriptor shape as the live path, so both routes emit
    * identical ancestor objects.
    */
-  function recoverChain(
+  async function recoverChain(
     conversation: string,
     agentId: string | undefined,
     visited: Set<string>,
-  ): AncestorDescriptor[] {
+  ): Promise<AncestorDescriptor[]> {
     const cached = chainOf.get(conversation)
     if (cached) return cached
     if (visited.has(conversation)) return [] // cyclic spawnedBy; never loop
     visited.add(conversation)
     if (!SPAWNED_KEY_RE.test(conversation)) return []
 
-    const childEntry = safeGetEntry(conversation, agentId)
+    const childEntry = await safeGetEntry(conversation, agentId)
     const parentKey = childEntry?.spawnedBy ?? childEntry?.parentSessionKey
     if (typeof parentKey !== "string" || !parentKey) return []
     if (endedKeys.has(parentKey) || visited.has(parentKey)) return []
 
-    const parentEntry = safeGetEntry(parentKey, agentId)
+    const parentEntry = await safeGetEntry(parentKey, agentId)
     // Entry failure stops THIS branch: without the parent's generation there is
     // nothing to freeze, and guessing would file the ancestor wrongly.
     if (!parentEntry?.sessionId) return []
@@ -470,20 +476,27 @@ export function createTrajectoryTracker(host: TrajectoryHost) {
     })
     if (!descriptor) return []
 
-    const chain = [...recoverChain(parentKey, agentId, visited), descriptor]
+    const chain = [...(await recoverChain(parentKey, agentId, visited)), descriptor]
+    // A live recordSpawn may have bound this key while the store reads were in
+    // flight; real-time truth wins over a recovered chain.
+    const raced = chainOf.get(conversation)
+    if (raced) return raced
     chainOf.set(conversation, chain) // freeze, so later searches stay identical
     touch(conversation)
     return chain
   }
 
-  function ancestorsOf(conversation: string, agentId?: string): AncestorDescriptor[] {
+  async function ancestorsOf(
+    conversation: string,
+    agentId?: string,
+  ): Promise<AncestorDescriptor[]> {
     const known = chainOf.get(conversation)
     if (known) {
       touch(conversation)
       return known
     }
     try {
-      return recoverChain(conversation, agentId, new Set())
+      return await recoverChain(conversation, agentId, new Set())
     } catch {
       return [] // lineage must never fail a search
     }
@@ -497,9 +510,9 @@ export function createTrajectoryTracker(host: TrajectoryHost) {
    * first generation only). Rotated generations are `<isoTs>_<sessionId>.jsonl`
    * and are unreachable without this.
    */
-  function resolveAncestorFile(d: AncestorDescriptor): string | undefined {
+  async function resolveAncestorFile(d: AncestorDescriptor): Promise<string | undefined> {
     if (d.parentSessionFile) return d.parentSessionFile
-    const entry = safeGetEntry(d.parentSessionKey, d.agentId)
+    const entry = await safeGetEntry(d.parentSessionKey, d.agentId)
     if (entry?.sessionId === d.parentPhysicalSessionId && entry?.sessionFile) return entry.sessionFile
     let best: CompactionCheckpoint | undefined
     for (const cp of entry?.compactionCheckpoints ?? []) {
@@ -528,7 +541,7 @@ export function createTrajectoryTracker(host: TrajectoryHost) {
   ): Promise<
     { key: string; entry: Record<string, unknown>; withheld?: HistoryMessage[] } | undefined
   > {
-    const sessionFile = resolveAncestorFile(d)
+    const sessionFile = await resolveAncestorFile(d)
     let events: unknown[]
     try {
       events = await host.readEvents({
@@ -598,7 +611,7 @@ export function createTrajectoryTracker(host: TrajectoryHost) {
   async function resolveSpawnBoundary(d: AncestorDescriptor, timeoutMs: number): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      const sessionFile = resolveAncestorFile(d)
+      const sessionFile = await resolveAncestorFile(d)
       // Swallow a late rejection here rather than in the outer catch: once the
       // timeout wins the race this promise is abandoned, and an abandoned
       // rejection would surface as an unhandled rejection in the gateway.
@@ -632,28 +645,29 @@ export function createTrajectoryTracker(host: TrajectoryHost) {
 
   return {
     /**
-     * Feed from the host's subagent_spawned hook. Binds the chain SYNCHRONOUSLY
-     * (so lineage exists even if the boundary read never returns), then resolves
+     * Feed from the host's subagent_spawned hook. Binds the chain right after
+     * the session-store reads, BEFORE the transcript read (so lineage exists
+     * even if the boundary read never returns), then resolves
      * the spawn boundary under a timeout with no retry. Real-time truth: it
      * overrides any previously recovered chain, because a spawn observed after a
      * key rotated belongs to the key's CURRENT conversation.
      */
-    recordSpawn(
+    async recordSpawn(
       child: string,
       parent: string,
       opts?: { agentId?: string; timeoutMs?: number; now?: number },
     ): Promise<void> {
       const agentId = opts?.agentId
-      const parentEntry = safeGetEntry(parent, agentId)
+      const parentEntry = await safeGetEntry(parent, agentId)
       const descriptor = describeParent({
         parentSessionKey: parent,
         ...(parentEntry ? { entry: parentEntry } : {}),
         ...(agentId ? { agentId } : {}),
         childStartedAt: opts?.now ?? Date.now(),
       })
-      if (!descriptor) return Promise.resolve()
+      if (!descriptor) return
 
-      const parentChain = chainOf.get(parent) ?? recoverChain(parent, agentId, new Set())
+      const parentChain = chainOf.get(parent) ?? (await recoverChain(parent, agentId, new Set()))
       chainOf.set(child, [...parentChain, descriptor])
       touch(child)
 
@@ -747,7 +761,7 @@ export function createTrajectoryTracker(host: TrajectoryHost) {
       const fallbackSessionId = req.sessionId || req.sessionKey
       let identity: SelfIdentity
       try {
-        const entry = safeGetEntry(req.sessionKey, req.agentId)
+        const entry = await safeGetEntry(req.sessionKey, req.agentId)
         identity = resolveIdentity({
           ...(entry ? { entry } : {}),
           fallbackSessionId,
@@ -787,7 +801,7 @@ export function createTrajectoryTracker(host: TrajectoryHost) {
         omitDelivered && delivered.has(deliveredKey(scope, snapshotKey))
 
       try {
-        const chain = ancestorsOf(req.sessionKey, req.agentId)
+        const chain = await ancestorsOf(req.sessionKey, req.agentId)
         if (!chain.length) return payload
         const materialized = await Promise.all(chain.map((d) => materialize(d, mayOmit)))
         const ancestors: Record<string, unknown>[] = []

@@ -135,6 +135,11 @@ declare module "openclaw/plugin-sdk/session-store-runtime" {
   export const getSessionEntry:
     | ((params: { agentId?: string; sessionKey: string }) => SessionStoreEntry | undefined)
     | undefined
+
+  /** Absent before the async store API; deprecated sync getSessionEntry is the fallback. */
+  export const getSessionEntryAsync:
+    | ((params: { agentId?: string; sessionKey: string }) => Promise<SessionStoreEntry | undefined>)
+    | undefined
 }
 
 declare module "openclaw/plugin-sdk/session-transcript-runtime" {
