@@ -24,6 +24,8 @@ export const OBSOLETE_CONFIG_PATHS = [
   "plugins.entries.telem.config.allowBuiltinWebFetch",
   "plugins.entries.telem.config.providers",
 ]
+// OpenClaw 2026.8.1 and 2026.12.16 block the before_prompt_build hook unless this is true.
+const CONVERSATION_ACCESS_PATH = "plugins.entries.telem.hooks.allowConversationAccess"
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const pluginRoot = resolve(scriptDir, "..")
@@ -258,7 +260,9 @@ function readConfig(path) {
   const result = runOpenClaw(["config", "get", path, "--json"], { allowFailure: true })
   if (result.status !== 0) {
     const detail = `${result.stderr}\n${result.stdout}`
-    if (detail.includes("Config path not found")) return undefined
+    // OpenClaw gives every `config get` failure the same exit code and error type, so
+    // only the message tells "not set" apart: 2026.7.1's wording, then 2026.8.1's.
+    if (/Config path (not found|is valid but unset)/.test(detail)) return undefined
     throw new Error(`Could not read OpenClaw config path ${path}:\n${detail.trim()}`)
   }
   try {
@@ -301,6 +305,9 @@ function printHumanPlan(report) {
     console.log(`Enable tools through ${report.toolPolicy.path}: ${TELEM_TOOLS.join(", ")}`)
   } else {
     console.log("Tool policy: no global change needed")
+  }
+  if (!report.conversationAccess) {
+    console.log(`Enable the plugin's note to the agent through ${CONVERSATION_ACCESS_PATH}=true`)
   }
   console.log(
     report.mode === "check"
@@ -389,6 +396,7 @@ export async function main(argv = process.argv.slice(2)) {
     staleLinkedPaths,
     obsoleteConfigPaths,
     toolPolicy,
+    conversationAccess: readConfig(CONVERSATION_ACCESS_PATH) === true,
     warnings,
     builtinsChanged: false,
   }
@@ -430,10 +438,16 @@ export async function main(argv = process.argv.slice(2)) {
 
   const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm"
   run(npmCommand, ["ci"], { cwd: pluginRoot })
-  // This checkout intentionally ships a TypeScript entrypoint. OpenClaw only
-  // permits TypeScript source fallback for linked local-development installs;
-  // copied/package installs require compiled JavaScript.
-  runOpenClaw(["plugins", "install", "--link", pluginRoot])
+  // package.json's OpenClaw entry is ./dist/index.js, which a checkout does not have.
+  run(npmCommand, ["run", "build"], { cwd: pluginRoot })
+  // Newer OpenClaw asks to confirm a local source and the plugin's capabilities;
+  // 2026.7.1 refuses both flags with --link.
+  const installHelp = runOpenClaw(["plugins", "install", "--help"], { allowFailure: true })
+  const consent = installHelp.stdout.includes("--accept-capabilities")
+    ? ["--force", "--accept-capabilities"]
+    : []
+  runOpenClaw(["plugins", "install", "--link", pluginRoot, ...consent])
+  applyConfigChange(["config", "set", CONVERSATION_ACCESS_PATH, "true", "--strict-json"])
   runOpenClaw(["config", "validate"])
 
   const applyWarnings = [...warnings]
@@ -469,6 +483,7 @@ export async function main(argv = process.argv.slice(2)) {
   const result = {
     ...report,
     mode: "applied",
+    conversationAccess: true,
     warnings: unique(applyWarnings),
     runtime: runtimeSummary,
   }

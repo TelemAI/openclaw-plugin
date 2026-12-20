@@ -56,6 +56,10 @@ Check the install without changing anything:
 npx --yes --package=@telemai/openclaw-plugin telem-openclaw-setup --check
 ```
 
+On OpenClaw 2026.8.1 and later, this check needs `@telemai/openclaw-plugin` 0.2.17 or
+later. Older versions of the plugin stop with `Config path is valid but unset`, even when
+the install is fine.
+
 ## Tools
 
 | Tool | Arguments |
@@ -68,8 +72,13 @@ npx --yes --package=@telemai/openclaw-plugin telem-openclaw-setup --check
 While the plugin is enabled it also asks the agent to prefer these tools and blocks
 OpenClaw's built-in `web_search` and `web_fetch`, telling the agent which Telem tool to
 use instead. Other third-party tools are untouched. Disable the plugin and the built-ins
-resume immediately; operators can keep the plugin but suppress the prompt with
-`plugins.entries.telem.hooks.allowPromptInjection=false`.
+resume immediately. To keep the plugin but turn off its note to the agent:
+
+```bash
+openclaw config set plugins.entries.telem.hooks.allowPromptModification false --strict-json
+# On OpenClaw older than 2026.11.10, the setting has another name:
+openclaw config set plugins.entries.telem.hooks.allowPromptInjection false --strict-json
+```
 
 ## Configuration
 
@@ -143,6 +152,9 @@ openclaw config validate
 openclaw plugins inspect telem --runtime --json
 npx --yes --package=@telemai/openclaw-plugin telem-openclaw-setup --check
 ```
+
+If the last command stops with `Config path is valid but unset`, see
+[By hand](#by-hand).
 
 Look for a warning about `tools.deny` or an agent-specific tool policy. The helper
 does not override those policies.
