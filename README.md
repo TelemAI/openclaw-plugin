@@ -32,14 +32,18 @@ openclaw plugins install npm:@telemai/openclaw-plugin --force --accept-capabilit
 # Allows the two Telem tools. This replaces the whole list: if
 # `openclaw config get tools.alsoAllow` shows other tools, add them too
 openclaw config set tools.alsoAllow '["telem_search","telem_fetch"]' --strict-json
+# Lets the plugin's hooks read conversation content. OpenClaw requires this before
+# the plugin can add its note about the Telem tools to the agent's prompt
+openclaw config set plugins.entries.telem.hooks.allowConversationAccess true --strict-json
 echo "TELEM_BASE_URL=https://router.telem.ai" >> ~/.openclaw/.env
 echo "TELEM_API_KEY=tlm_..." >> ~/.openclaw/.env   # from https://app.telem.ai
 openclaw gateway restart
 ```
 
 `openclaw plugins install` enables the plugin, adds `telem` to an existing
-`plugins.allow`, and removes it from `plugins.deny`. `openclaw config set` allows
-`telem_search` and `telem_fetch` in OpenClaw's tool policy.
+`plugins.allow`, and removes it from `plugins.deny`. The first `openclaw config set`
+allows `telem_search` and `telem_fetch` in OpenClaw's tool policy. The second lets the
+plugin add its note about the Telem tools to the agent's prompt.
 
 Get an API key from [app.telem.ai](https://app.telem.ai). It is optional — skip the
 `echo` line if your account doesn't need one — and it can live in the Gateway
